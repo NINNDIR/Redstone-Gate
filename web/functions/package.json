@@ -1,0 +1,12 @@
+{
+  "name": "functions",
+  "engines": {
+    "node": "20"
+  },
+  "dependencies": {
+    "firebase-functions": "^5.0.0",
+    "firebase-admin": "^12.1.0"
+  },
+  "main": "index.js",
+  "private": true
+}

@@ -1,0 +1,32 @@
+/mi-proyecto-iot
+│
+├── /docs/                      # Documentación del proyecto
+│   ├── arquitectura.md
+│   ├── instalacion.md
+│   ├── iot_firmware_guia.md
+│   ├── web_guia.md
+│   ├── firebase_configuracion.md
+│   └── seguridad.md
+│
+├── /iot/                       # Código para ESP8266 / Microcontrolador
+│   ├── src/
+│   │   ├── main.ino
+│   │   ├── wifi.cpp
+│   │   ├── firebase.cpp
+│   │   └── utils.cpp
+│   ├── include/
+│   │   └── secrets.h           # NO subir a GitHub
+│   ├── platformio.ini          # Si usas PlatformIO
+│   └── README.md               # Documentación del código IoT
+│
+├── /web/                       # Proyecto React (el que subirás a Vercel)
+│   ├── public/
+│   ├── src/
+│   ├── .env.local              # NO se sube a GitHub
+│   ├── package.json
+│   ├── vite.config.js / next.config.js / etc.
+│   └── README.md               # Documentación del proyecto web
+│
+├── .gitignore
+├── README.md                    # Documentación general del repositorio
+└── LICENSE (opcional)

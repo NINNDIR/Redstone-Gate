@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>RedstoneGate</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module">
+      // NOTA IMPORTANTE: La lógica de Firebase/Auth fue movida completamente
+      // al componente AdminDashboard.jsx para resolver conflictos de inicialización.
+      // Esta función ahora solo existe como un placeholder para evitar errores de
+      // referencia si algún otro código la llamara, pero ya no tiene lógica Firebase.
+      window.abrirPuertaRemota = async () => {
+        console.warn("abrirPuertaRemota: Función stub. Lógica manejada por React.");
+        return { ok: false, userId: null, message: "Use React component handler." };
+      };
+    </script>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>
