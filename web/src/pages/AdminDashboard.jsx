@@ -6,7 +6,6 @@ import {
   onValue,
   set, // NECESARIO para escribir el comando de unlock
   push, // NECESARIO para añadir logs
-  ServerValue, // NECESARIO para serverTimestamp en Realtime Database
 } from "firebase/database";
 import {
   getAuth, // NECESARIO para la autenticación
@@ -245,7 +244,9 @@ export default function AdminDashboard() {
   }
 
   // 4. Función para enviar el comando de unlock al ESP8266
-  // CRÍTICO: Usa ServerValue.timestamp() para escribir un valor único y positivo
+  // CRÍTICO: Usa Date.now() para escribir un valor numérico único y positivo
+  // En Firebase Realtime Database v9, no hay serverTimestamp() como en Firestore
+  // Date.now() genera un timestamp único en milisegundos que el ESP8266 puede detectar
   async function enviarComandoUnlock() {
     if (!dbRT) {
       throw new Error("Base de datos no inicializada");
@@ -253,11 +254,13 @@ export default function AdminDashboard() {
 
     const unlockRef = ref(dbRT, "/comandos/unlock");
     
-    // Usar ServerValue.timestamp() para obtener un timestamp único del servidor
-    // Esto garantiza un valor numérico positivo y único que el ESP8266 puede detectar
-    await set(unlockRef, ServerValue.timestamp());
+    // Usar Date.now() para obtener un timestamp numérico único y positivo
+    // Esto garantiza un valor numérico positivo que el ESP8266 puede detectar como nuevo comando
+    const timestamp = Date.now();
+    await set(unlockRef, timestamp);
     
-    console.log("SUCCESS: Comando de unlock enviado usando ServerValue.timestamp()");
+    console.log("SUCCESS: Comando de unlock enviado con timestamp:", timestamp);
+    return timestamp; // Retornar el timestamp para usarlo en el log
   }
 
   // 5. Lógica del Botón "Abrir Puerta" (Unlock) - Simplificada para una sola llamada
@@ -284,7 +287,8 @@ export default function AdminDashboard() {
 
     try {
       // SOLO UNA LLAMADA a enviarComandoUnlock
-      await enviarComandoUnlock();
+      // Esta función retorna el timestamp usado para el comando
+      const timestamp = await enviarComandoUnlock();
 
       // Obtener nombre de usuario si está disponible
       let nombreUsuario = "Web App";
@@ -292,20 +296,18 @@ export default function AdminDashboard() {
         nombreUsuario = auth.currentUser.email || auth.currentUser.displayName || "Web App";
       }
 
-      // Obtener el timestamp actual para el log (el servidor ya procesó el comando)
-      const timestamp = Date.now();
-
       // Añadir registro en /logs inmediatamente después de enviar el comando
+      // Usar el mismo timestamp que se envió al comando
       const logsRef = ref(dbRT, "/logs");
       const nuevoLogRef = push(logsRef);
       await set(nuevoLogRef, {
         uid: "WEB_APP_USER",
         usuario: nombreUsuario,
         resultado: "COMANDO_APERTURA_WEB",
-        timestamp: timestamp,
+        timestamp: timestamp, // Mismo timestamp que se envió al comando
       });
 
-      console.log("SUCCESS: Log añadido a /logs con usuario:", nombreUsuario);
+      console.log("SUCCESS: Log añadido a /logs con usuario:", nombreUsuario, "timestamp:", timestamp);
 
       // Muestra el ID de usuario
       setUnlockStatus(
