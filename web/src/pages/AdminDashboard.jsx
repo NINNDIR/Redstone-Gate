@@ -1,127 +1,44 @@
 import React, { useEffect, useState } from "react";
-import { initializeApp, getApps, getApp } from "firebase/app";
 import {
-  getDatabase,
   ref,
   onValue,
   set, // NECESARIO para escribir el comando de unlock
   push, // NECESARIO para añadir logs
 } from "firebase/database";
-import {
-  getAuth, // NECESARIO para la autenticación
-  signInWithCustomToken, // NECESARIO para usar el token inyectado
-  signInAnonymously, // NECESARIO para fallback de autenticación
-} from "firebase/auth";
+import { signOut } from "firebase/auth";
+import { auth, database as dbRT } from "../firebaseConfig";
+import { useNavigate } from "react-router-dom";
 import UsersPanel from "./admin/UsersPanel";
 import RFIDPanel from "./admin/RFIDPanel";
 import LogsPanel from "./admin/LogsPanel";
 
 export default function AdminDashboard() {
+  const nav = useNavigate();
   const [tab, setTab] = useState("users");
   const [isSendingUnlock, setIsSendingUnlock] = useState(false);
   const [unlockStatus, setUnlockStatus] = useState("");
-  const [dbRT, setDbRT] = useState(null); // Instancia de Realtime Database
-  const [auth, setAuth] = useState(null); // Instancia de Auth
+  // dbRT y auth vienen importados directamente
   const [userId, setUserId] = useState(null); // ID del usuario autenticado
   const [isAuthReady, setIsAuthReady] = useState(false); // Estado de autenticación completada
   const [logs, setLogs] = useState([]);
   const [estadoPuerta, setEstadoPuerta] = useState(null); // Estado de la puerta
   const [modoOperacion, setModoOperacion] = useState(null); // Modo de operación
 
-  // 1. Hook para inicializar Firebase RTDB y Auth
+  // 1. Hook para verificar autenticación
   useEffect(() => {
-    // Si ya tenemos las instancias, salimos
-    if (dbRT && auth) return;
-
-    let app;
-    let config = null;
-    const authToken =
-      typeof __initial_auth_token !== "undefined" ? __initial_auth_token : null;
-
-    try {
-      // 1.1 Intentar obtener la configuración global
-      const configRaw =
-        typeof __firebase_config !== "undefined"
-          ? __firebase_config
-          : typeof window.__firebase_config !== "undefined"
-          ? window.__firebase_config
-          : null;
-      if (configRaw) {
-        config =
-          typeof configRaw === "string" ? JSON.parse(configRaw) : configRaw;
-      }
-
-      // 1.2 Intentar obtener la App de Firebase
-      if (getApps().length > 0) {
-        app = getApp();
-      }
-
-      // 1.3 Si no se pudo obtener, intentar inicializarla con la configuración
-      if (!app && config && config.projectId) {
-        app = initializeApp(config);
-      }
-
-      // 1.4 Si la App existe, obtener las instancias de RTDB y Auth
-      if (app) {
-        const database = getDatabase(app);
-        const authentication = getAuth(app);
-
-        setDbRT(database);
-        setAuth(authentication);
-
-        console.log(
-          "Firebase App, RTDB, y Auth inicializados o reutilizados correctamente."
-        );
-
-        // 1.5 Manejar la Autenticación
-        const unsubscribeAuth = authentication.onAuthStateChanged(
-          async (user) => {
-            if (!user) {
-              try {
-                let userCredential;
-                if (authToken) {
-                  console.log("Intentando autenticar con token personalizado...");
-                  userCredential = await signInWithCustomToken(
-                    authentication,
-                    authToken
-                  );
-                  console.log("Autenticación con token exitosa:", userCredential.user.uid);
-                } else {
-                  console.log("Autenticando anónimamente...");
-                  userCredential = await signInAnonymously(authentication);
-                  console.log("Autenticación anónima exitosa:", userCredential.user.uid);
-                }
-                setUserId(userCredential.user.uid);
-                setIsAuthReady(true); // Autenticación completada
-                console.log("isAuthReady establecido en true");
-              } catch (error) {
-                console.error("Error durante el inicio de sesión:", error);
-                setUserId("AUTH_ERROR");
-                setUnlockStatus("Error de Auth: No se pudo iniciar sesión.");
-                setIsAuthReady(false); // Autenticación falló
-              }
-            } else {
-              console.log("Usuario ya autenticado:", user.uid);
-              setUserId(user.uid);
-              setIsAuthReady(true); // Usuario ya estaba autenticado
-              console.log("isAuthReady establecido en true (usuario existente)");
-            }
-          }
-        );
-
-        return () => unsubscribeAuth(); // Cleanup del listener de auth
+    if (!auth) return;
+    const unsubscribe = auth.onAuthStateChanged((user) => {
+      if (user) {
+        setUserId(user.uid);
+        setIsAuthReady(true);
       } else {
-        // Este es el punto de error si falla la config
-        console.error(
-          "FATAL: No se pudo obtener/inicializar Firebase App. Faltan credenciales o configuración."
-        );
-        setUnlockStatus("Error: Missing Firebase configuration.");
+        setUserId(null);
+        setIsAuthReady(false);
+        nav("/login"); // Redirigir si no hay usuario
       }
-    } catch (e) {
-      console.error("Error crítico en inicialización de RTDB:", e);
-      setUnlockStatus(`Error: ${e.message || "Fallo en RTDB init"}`);
-    }
-  }, [dbRT, auth]); // Dependencia en dbRT y auth
+    });
+    return () => unsubscribe();
+  }, [nav]);
 
   // 2. Hook para suscribirse a los logs de RTDB
   // CRÍTICO: Solo se ejecuta después de que la autenticación esté lista
@@ -253,12 +170,12 @@ export default function AdminDashboard() {
     }
 
     const unlockRef = ref(dbRT, "/comandos/unlock");
-    
-    // Usar Date.now() para obtener un timestamp numérico único y positivo
-    // Esto garantiza un valor numérico positivo que el ESP8266 puede detectar como nuevo comando
-    const timestamp = Date.now();
+
+    // Usar Date.now() / 1000 para obtener un timestamp en SEGUNDOS
+    // Esto evita el desbordamiento de enteros en el ESP8266 (32-bit)
+    const timestamp = Math.floor(Date.now() / 1000);
     await set(unlockRef, timestamp);
-    
+
     console.log("SUCCESS: Comando de unlock enviado con timestamp:", timestamp);
     return timestamp; // Retornar el timestamp para usarlo en el log
   }
@@ -325,131 +242,171 @@ export default function AdminDashboard() {
     }
   }
 
+  // 6. Función para cerrar sesión
+  async function handleLogout() {
+    if (auth) {
+      try {
+        await signOut(auth);
+        nav("/login");
+      } catch (error) {
+        console.error("Error al cerrar sesión:", error);
+      }
+    }
+  }
+
 
   // isReady ahora también depende de isAuthReady
   const isReady = !!dbRT && !!auth && isAuthReady && !!userId && userId !== "AUTH_ERROR";
 
   return (
-    <div className="min-h-screen bg-gray-50 font-sans">
-      {/* No se incluye Navbar aquí por simplicidad */}
-      <main className="p-4 sm:p-6 max-w-4xl mx-auto">
-        <h1 className="text-2xl font-bold text-gray-800 mb-2">
-          Panel de Administración de Acceso
-        </h1>
-        <p className="text-sm text-gray-500 mb-4">
-          Estado:{" "}
-          {dbRT
-            ? isAuthReady
-              ? userId
-                ? userId === "AUTH_ERROR"
-                  ? "Autenticación Fallida"
-                  : "Conectado"
-                : "Autenticando..."
-              : "Esperando autenticación..."
-            : "Configuración Fallida"}{" "}
-          | UID:{" "}
-          <span className="font-mono text-xs bg-gray-200 p-0.5 rounded">
-            {userId || "N/A"}
-          </span>
-          {!isAuthReady && dbRT && (
-            <span className="ml-2 text-yellow-600">⏳ Autenticando...</span>
-          )}
-        </p>
-
-        {/* Controles de Pestañas y Botón de Apertura Remota */}
-        <div className="flex flex-wrap gap-3 mb-6 p-3 bg-white shadow-lg rounded-xl items-center">
-          <div className="flex gap-2">
-            {["users", "rfid", "logs"].map((t) => (
+    <div className="min-h-screen bg-gray-100 font-sans text-gray-900">
+      {/* Navbar Simplificado */}
+      <nav className="bg-white shadow-sm border-b border-gray-200">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
+          <div className="flex justify-between h-16">
+            <div className="flex items-center gap-3">
+              <div className="w-8 h-8 bg-blue-600 rounded-lg flex items-center justify-center text-white font-bold">
+                R
+              </div>
+              <span className="font-bold text-xl tracking-tight text-gray-800">Redstone Gate Admin</span>
+            </div>
+            <div className="flex items-center gap-4">
+              <div className="hidden md:flex flex-col items-end">
+                <span className="text-xs font-semibold text-gray-500 uppercase tracking-wider">Estado del Sistema</span>
+                <div className="flex items-center gap-2">
+                  <span className={`w-2 h-2 rounded-full ${isReady ? 'bg-green-500' : 'bg-red-500'}`}></span>
+                  <span className="text-sm font-medium text-gray-700">{isReady ? "Conectado" : "Desconectado"}</span>
+                </div>
+              </div>
+              <div className="h-8 w-8 rounded-full bg-gray-200 flex items-center justify-center text-gray-500 text-xs font-mono border border-gray-300">
+                {userId ? userId.substring(0, 2).toUpperCase() : "??"}
+              </div>
               <button
-                key={t}
-                onClick={() => setTab(t)}
-                className={`px-4 py-2 text-sm font-medium rounded-lg transition-colors ${
-                  tab === t
-                    ? "bg-green-600 text-white shadow-md"
-                    : "bg-gray-100 text-gray-700 hover:bg-gray-200"
-                }`}
+                onClick={handleLogout}
+                className="text-sm font-medium text-gray-500 hover:text-red-600 transition-colors"
               >
-                {t.charAt(0).toUpperCase() + t.slice(1)}
+                Salir
               </button>
-            ))}
+            </div>
+          </div>
+        </div>
+      </nav>
+
+      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+
+        {/* Header Section */}
+        <div className="mb-8 flex flex-col md:flex-row md:items-center justify-between gap-4">
+          <div>
+            <h1 className="text-3xl font-bold text-gray-900">Panel de Control</h1>
+            <p className="text-gray-500 mt-1">Gestiona el acceso y monitorea el estado en tiempo real.</p>
           </div>
 
-          <div className="ml-auto flex items-center gap-3">
+          <div className="flex items-center gap-3">
             {unlockStatus && (
-              <span
-                className={`text-sm font-semibold transition-opacity ${
-                  unlockStatus.includes("Error")
-                    ? "text-red-500"
-                    : "text-gray-600"
-                }`}
-              >
+              <div className={`px-4 py-2 rounded-lg text-sm font-medium animate-fade-in ${unlockStatus.includes("Error") ? "bg-red-100 text-red-700" : "bg-blue-100 text-blue-700"
+                }`}>
                 {unlockStatus}
-              </span>
+              </div>
             )}
             <button
               id="btn-unlock"
               onClick={handleUnlock}
               disabled={isSendingUnlock || !isReady}
-              className="px-5 py-2 rounded-lg bg-red-500 text-white font-bold transition-transform hover:scale-[1.02] disabled:opacity-60 disabled:cursor-not-allowed shadow-md hover:shadow-lg"
+              className="flex items-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-red-600 to-red-500 hover:from-red-500 hover:to-red-400 text-white font-bold shadow-lg shadow-red-500/30 transition-all transform hover:scale-[1.02] active:scale-[0.98] disabled:opacity-60 disabled:cursor-not-allowed disabled:shadow-none"
             >
-              {isSendingUnlock ? "Enviando..." : "Abrir Puerta Remoto"}
+              {isSendingUnlock ? (
+                <>
+                  <svg className="animate-spin h-5 w-5 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4"></circle>
+                    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                  </svg>
+                  <span>Enviando...</span>
+                </>
+              ) : (
+                <>
+                  <svg xmlns="http://www.w3.org/2000/svg" className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+                    <path fillRule="evenodd" d="M5 9V7a5 5 0 0110 0v2a2 2 0 012 2v5a2 2 0 01-2 2H5a2 2 0 01-2-2v-5a2 2 0 012-2zm8-2v2H7V7a3 3 0 016 0z" clipRule="evenodd" />
+                  </svg>
+                  <span>Abrir Puerta Remoto</span>
+                </>
+              )}
             </button>
           </div>
         </div>
 
-        {/* Panel de Dispositivo */}
-        <section className="mb-6 bg-white p-5 rounded-xl shadow-lg border border-gray-100">
-          <h2 className="font-bold text-lg text-gray-800 border-b pb-2 mb-4">
-            Panel de Dispositivo
-          </h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {/* Estado de la Puerta */}
-            <div className="p-4 bg-gray-50 rounded-lg border border-gray-200">
-              <h3 className="text-sm font-semibold text-gray-600 mb-2">
-                Estado de la Puerta
-              </h3>
+        {/* Status Cards Grid */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
+          {/* Card Estado Puerta */}
+          <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100 flex items-center justify-between relative overflow-hidden group">
+            <div className="absolute right-0 top-0 h-full w-1/3 bg-gradient-to-l from-gray-50 to-transparent opacity-50"></div>
+            <div>
+              <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-1">Estado de la Puerta</h3>
               <div className="flex items-center gap-3">
-                <div
-                  className={`w-4 h-4 rounded-full ${
-                    estadoPuerta === "ABIERTA"
-                      ? "bg-green-500"
-                      : estadoPuerta === "CERRADA"
-                      ? "bg-red-500"
-                      : "bg-gray-400"
-                  }`}
-                ></div>
-                <span className="text-lg font-bold text-gray-800">
+                <span className={`text-3xl font-bold ${estadoPuerta === "ABIERTA" ? "text-green-600" : estadoPuerta === "CERRADA" ? "text-red-600" : "text-gray-400"
+                  }`}>
                   {estadoPuerta || "Desconocido"}
                 </span>
               </div>
             </div>
-
-            {/* Modo de Operación */}
-            <div className="p-4 bg-gray-50 rounded-lg border border-gray-200">
-              <h3 className="text-sm font-semibold text-gray-600 mb-2">
-                Modo de Operación
-              </h3>
-              <div className="flex items-center gap-3">
-                <span className="text-lg font-bold text-gray-800">
-                  {modoOperacion || "Desconocido"}
-                </span>
-                <button
-                  onClick={handleCambiarModo}
-                  disabled={!isReady || !modoOperacion}
-                  className="ml-auto px-4 py-2 text-sm rounded-lg bg-blue-500 text-white font-medium transition-transform hover:scale-[1.02] disabled:opacity-60 disabled:cursor-not-allowed shadow-md hover:shadow-lg"
-                >
-                  Cambiar a {modoOperacion === "ACCESO" ? "REGISTRO" : "ACCESO"}
-                </button>
-              </div>
+            <div className={`w-12 h-12 rounded-full flex items-center justify-center ${estadoPuerta === "ABIERTA" ? "bg-green-100 text-green-600" : estadoPuerta === "CERRADA" ? "bg-red-100 text-red-600" : "bg-gray-100 text-gray-400"
+              }`}>
+              {estadoPuerta === "ABIERTA" ? (
+                <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 11V7a4 4 0 118 0m-4 8v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2z" />
+                </svg>
+              ) : (
+                <svg xmlns="http://www.w3.org/2000/svg" className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
+                </svg>
+              )}
             </div>
           </div>
-        </section>
 
-        {/* Contenido del Panel Activo */}
-        <div className="mb-6">
-          {tab === "users" && <UsersPanel dbRT={dbRT} isReady={isReady} />}
-          {tab === "rfid" && <RFIDPanel dbRT={dbRT} isReady={isReady} />}
-          {tab === "logs" && <LogsPanel logs={logs} isReady={isReady} />}
+          {/* Card Modo Operación */}
+          <div className="bg-white rounded-2xl p-6 shadow-sm border border-gray-100 flex items-center justify-between relative overflow-hidden">
+            <div className="absolute right-0 top-0 h-full w-1/3 bg-gradient-to-l from-gray-50 to-transparent opacity-50"></div>
+            <div>
+              <h3 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-1">Modo de Operación</h3>
+              <div className="flex items-center gap-3">
+                <span className="text-3xl font-bold text-gray-800">
+                  {modoOperacion || "Desconocido"}
+                </span>
+              </div>
+            </div>
+            <button
+              onClick={handleCambiarModo}
+              disabled={!isReady || !modoOperacion}
+              className="px-4 py-2 rounded-lg bg-blue-50 text-blue-600 font-semibold text-sm hover:bg-blue-100 transition-colors border border-blue-200 disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              Cambiar a {modoOperacion === "ACCESO" ? "REGISTRO" : "ACCESO"}
+            </button>
+          </div>
+        </div>
+
+        {/* Main Content Tabs */}
+        <div className="bg-white rounded-2xl shadow-sm border border-gray-200 overflow-hidden min-h-[500px]">
+          <div className="border-b border-gray-200 px-6 py-4 flex items-center gap-4 bg-gray-50/50">
+            {["users", "rfid", "logs"].map((t) => (
+              <button
+                key={t}
+                onClick={() => setTab(t)}
+                className={`px-4 py-2 text-sm font-medium rounded-lg transition-all ${tab === t
+                  ? "bg-white text-blue-600 shadow-sm ring-1 ring-gray-200"
+                  : "text-gray-500 hover:text-gray-700 hover:bg-gray-100"
+                  }`}
+              >
+                {t === "users" && "Usuarios"}
+                {t === "rfid" && "Tarjetas RFID"}
+                {t === "logs" && "Historial de Logs"}
+              </button>
+            ))}
+          </div>
+
+          <div className="p-6">
+            {tab === "users" && <UsersPanel dbRT={dbRT} isReady={isReady} />}
+            {tab === "rfid" && <RFIDPanel dbRT={dbRT} isReady={isReady} />}
+            {tab === "logs" && <LogsPanel logs={logs} isReady={isReady} />}
+          </div>
         </div>
 
       </main>
